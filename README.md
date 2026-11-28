@@ -4,24 +4,35 @@ Find broken routes and technical SEO issues automatically after successful deplo
 
 ## Install
 
-In Temps, open **Plugins → Install from GitHub** and enter
-`https://github.com/gotempsh/temps-plugin-site-crawl`. Use the repository root.
-Review the source and grant **Events read** (`events_read`) for deployment automation.
-Manual crawls do not require host API grants or an AI provider. A Temps host with
-GitHub source installation, Git, and Docker is required. Administrators alone can
-access crawl data.
-
-With a compatible Temps CLI:
+Site Crawl runs as an ordinary Temps service, and an administrator adds that
+service as a plugin. Add the published image in one step:
 
 ```sh
-bunx --bun @temps-sdk/cli plugin install https://github.com/gotempsh/temps-plugin-site-crawl --ref main --grant events_read
-bunx --bun @temps-sdk/cli plugin update site-crawl --ref main
+bunx --bun @temps-sdk/cli plugin add --image ghcr.io/gotempsh/temps-plugin-site-crawl:v0.1.1
+bunx --bun @temps-sdk/cli plugin grants set site-crawl --grant events_read
 ```
 
-Updates are explicit; pushing a commit does not update installed copies. To remove
-the plugin, use Temps' plugin uninstall action. Changing an existing installation
-from another repository requires uninstall/reinstall and fresh permission grants;
-export reports first. This repository is not yet listed in the public catalog.
+The release's **Publish image** run prints the image with its digest; add it by
+digest (`...@sha256:<digest>`) so what runs is exactly what was reviewed. In the
+console, **Settings > Plugins > Add plugin** takes the same image. You can also
+deploy this repository like any other app (Temps builds the `Dockerfile`), wait
+for the deployment to be live, and pick that service under **Add plugin**.
+
+Reports are kept in `/data`: mount the service's volume there to keep them
+across deployments. Without one the plugin still starts, on a temporary
+directory that is lost with the container.
+
+A newly added plugin has no permissions. Grant **Events read** (`events_read`)
+for deployment automation; manual crawls need no host API grants or AI
+provider. Administrators alone can access crawl data.
+
+An update is a new deployment of the same service
+(`plugin add --project <service> --image <new image>`). Temps does not follow it
+by itself: the plugin stays pinned to the build an administrator approved, and
+the new build runs as the plugin only after `temps plugin approve-update`. To
+remove the plugin, use Temps' plugin remove action; that revokes its permissions
+and leaves its service and files in place. Export reports first if you delete
+the service.
 
 ## Development and behavior
 
@@ -37,9 +48,9 @@ bun test src
 bun run build
 ```
 
-The native executable is `dist/site-crawl`. `bun run dev` starts a loopback-only development UI at `http://127.0.0.1:3198`; that entrypoint is not distributed as the plugin.
+`bun run start` runs the plugin as its container does; it needs `TEMPS_API_TOKEN` and answers only the Temps instance that issued that token. `bun run dev` starts a loopback-only development UI at `http://127.0.0.1:3198`; that entrypoint is not distributed as the plugin.
 
-Crawls are limited to 500 URLs, one running job, a 20-minute job deadline, 10 seconds per HTTP request, 8 MiB per response, and at least 250 ms between requests (or a longer robots crawl delay). Only public HTTP/HTTPS origins on standard ports are supported. DNS results are validated and pinned for each connection; private, loopback, reserved addresses and off-origin redirects are not fetched. Manual crawls need no host API grants or AI provider. Automatic crawls require the `events_read` host permission. Native plugins still run with the host OS account's permissions; they are not sandboxed.
+Crawls are limited to 500 URLs, one running job, a 20-minute job deadline, 10 seconds per HTTP request, 8 MiB per response, and at least 250 ms between requests (or a longer robots crawl delay). Only public HTTP/HTTPS origins on standard ports are supported. DNS results are validated and pinned for each connection; private, loopback, reserved addresses and off-origin redirects are not fetched. Manual crawls need no host API grants or AI provider. Automatic crawls require the `events_read` host permission. The plugin runs in its service's container, with that service's memory and CPU limits, and reaches Temps only through the platform API with the permissions it was granted.
 
 Checks analyze returned HTML, not a browser-rendered DOM. JavaScript-only routes, authenticated pages, external links, fragment targets, and orphan pages absent from links/sitemaps are outside this first version. Missing metadata is guidance, not a guarantee of ranking or indexing. Canonical and noindex rules follow [Google Search Central's crawling and indexing guidance](https://developers.google.com/search/docs/crawling-indexing).
 
@@ -55,7 +66,7 @@ Live permission discovery is checked before each queued crawl. Revoking Events r
 
 ### Design system
 
-The plugin UI uses React and an attributed snapshot of the Temps design-system components from the `design-system-ds` worktree: PageContainer, PageHeader, Button, Field, Callout, Status, PageState, and their Radix-based UI primitives. See `web/vendor/README.md` for provenance and update instructions. The Vite build embeds the UI into the native executable; no local-worktree dependency or external frontend service is required. Light/dark themes, keyboard-accessible dialogs and tabs, and responsive tables are supported.
+The plugin UI uses React and an attributed snapshot of the Temps design-system components from the `design-system-ds` worktree: PageContainer, PageHeader, Button, Field, Callout, Status, PageState, and their Radix-based UI primitives. See `web/vendor/README.md` for provenance and update instructions. The Vite build produces the UI bundle the plugin serves; no local-worktree dependency or external frontend service is required. Light/dark themes, keyboard-accessible dialogs and tabs, and responsive tables are supported.
 
 The 8 MiB response bound accommodates larger documentation HTML. Responses above this limit retain their observed HTTP status and report an incomplete-inspection warning rather than claiming a broken route. Existing saved reports retain their original results; rerun a crawl to apply the new behavior.
 
@@ -65,21 +76,23 @@ HTML analysis and sitemap discovery use `htmlparser2` callbacks instead of const
 
 HTTP downloads still buffer at most 8 MiB before tokenization; this is not network-streaming analysis and does not execute JavaScript. HTML nesting over 128 levels and XML nesting over 64 levels stop inspection with a contextual warning/notice. Existing DNS, redirects, robots, scheduling and permission checks continue to apply.
 
-## Source installation build
+## Image build
 
-The committed `web/dist` bundle is imported by the executable so the host can
-compile without running package lifecycle scripts. After UI changes run
-`bun run build:ui` and commit the refreshed bundle. CI checks it is reproducible.
+The committed `web/dist` bundle is imported by the plugin, so the image is built
+without running package lifecycle scripts. After UI changes run
+`bun run build:ui` and commit the refreshed bundle. CI checks it is reproducible
+and builds the image.
 
 ```sh
-bun install --frozen-lockfile --ignore-scripts
-bun build src/index.ts --compile --outfile dist/site-crawl
+docker build --tag site-crawl .
 ```
+
+Pushing a tag `v<version>` that matches `package.json` runs **Publish image**,
+which builds the image for `linux/amd64` and `linux/arm64` and pushes it to the
+GitHub Container Registry of this repository.
 
 The code was extracted from `gotempsh/plugins`, commit
 `83ccfeabd110246627b314bc3dbead8fa9ec1187`, directory `site-crawl-plugin`.
-Local build/test evidence does not establish a full installed-host workflow for
-this new repository URL.
 
 ## License and support
 

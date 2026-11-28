@@ -2,85 +2,85 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type WebSocket from "ws";
-import { createConnection } from "node:net";
-// Import the implementation: Bun's built-in ws shim does not support Unix sockets.
-const UnixWebSocket = (
-  await import(new URL("../node_modules/ws/wrapper.mjs", import.meta.url).href)
-).default as typeof WebSocket;
+import WebSocket from "ws";
+import { PLUGIN_HELLO_PATH, serviceAuthSecret } from "@temps-sdk/plugin";
 
-test("compiled plugin handshake, authentication, report API and embedded UI", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "site-crawl-runtime-"));
-  const socket = join(dir, "plugin.sock");
-  const binary = join(dir, "site-crawl");
-  const uiBuild = Bun.spawn(["bun", "run", "build:ui"], {
-    stdout: "pipe",
-    stderr: "pipe",
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() =>
+        typeof address === "object" && address
+          ? resolve(address.port)
+          : reject(new Error("no port")),
+      );
+    });
   });
-  expect(await uiBuild.exited).toBe(0);
-  const build = Bun.spawn(
-    ["bun", "build", "src/index.ts", "--compile", "--outfile", binary],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  expect(await build.exited).toBe(0);
-  const secret = crypto.randomUUID();
-  const child = spawn(
-    binary,
-    ["--socket-path", socket, "--data-dir", join(dir, "data")],
-    { stdio: ["pipe", "pipe", "pipe"] },
-  );
+}
+
+// The plugin is started the way its container starts it: no arguments, the
+// port and the deployment token in the environment.
+test("service handshake, authentication, report API and embedded UI", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "site-crawl-runtime-"));
+  const port = await freePort();
+  const token = "dt_fixture";
+  const secret = serviceAuthSecret(token);
+  const child = spawn("bun", ["run", join(import.meta.dir, "index.ts")], {
+    stdio: ["ignore", "ignore", "pipe"],
+    env: {
+      ...process.env,
+      PORT: String(port),
+      TEMPS_API_TOKEN: token,
+      TEMPS_PLUGIN_DATA_DIR: join(dir, "data"),
+    },
+  });
   let stderr = "";
   child.stderr.on("data", (chunk) => {
     stderr = (stderr + chunk.toString()).slice(-8192);
   });
-  const lines = createInterface({ input: child.stdout });
-  const iterator = lines[Symbol.asyncIterator]();
-  const line = async () => {
-    const result = await Promise.race([
-      iterator.next(),
-      Bun.sleep(10000).then(() => {
-        throw new Error("Plugin handshake timed out");
-      }),
-    ]);
-    if (result.done)
-      throw new Error(
-        `Plugin exited during handshake (code=${child.exitCode}, signal=${child.signalCode}): ${stderr}`,
-      );
-    return JSON.parse(result.value);
-  };
   let channel: WebSocket | undefined;
   const headers = (role: string) => ({
     "x-temps-auth-signature": secret,
+    "x-temps-request-id": crypto.randomUUID(),
     "x-temps-user-id": "1",
     "x-temps-user-email": "admin@example.test",
     "x-temps-user-role": role,
   });
   const get = (path: string, extra: RequestInit = {}) =>
-    fetch(`http://localhost${path}`, { unix: socket, ...extra });
+    fetch(`http://127.0.0.1:${port}${path}`, extra);
   try {
-    const hello = await line();
-    expect(hello.type).toBe("hello");
+    let health: Response | undefined;
+    for (let i = 0; i < 200; i++) {
+      health = await get("/health").catch(() => undefined);
+      if (health?.ok) break;
+      if (child.exitCode !== null)
+        throw new Error(`Plugin exited at startup: ${stderr}`);
+      await Bun.sleep(25);
+    }
+    expect(health?.status).toBe(200);
+    // Only the Temps instance that deployed the service is given the manifest.
+    expect((await get(PLUGIN_HELLO_PATH)).status).toBe(401);
+    const hello = (await (
+      await get(PLUGIN_HELLO_PATH, {
+        headers: { "x-temps-auth-signature": secret },
+      })
+    ).json()) as {
+      protocol_version: number;
+      has_ui: boolean;
+      manifest: { name: string; host_permissions: string[] };
+    };
     expect(hello.protocol_version).toBe(2);
+    expect(hello.has_ui).toBe(true);
     expect(hello.manifest.name).toBe("site-crawl");
     expect(hello.manifest.host_permissions).toContain("events_read");
-    child.stdin.write(
-      JSON.stringify({
-        protocol_version: 2,
-        auth_secret: secret,
-        database_url: null,
-        host_data_dir: null,
-      }) + "\n",
-    );
-    const ready = await line();
-    expect(ready.type).toBe("ready");
-    expect(ready.has_ui).toBe(true);
     expect((await get("/_temps/channel")).status).toBe(401);
-    channel = new UnixWebSocket("ws://localhost/_temps/channel", {
-      createConnection: () => createConnection(socket),
+    channel = new WebSocket(`ws://127.0.0.1:${port}/_temps/channel`, {
       headers: { "x-temps-auth-signature": secret },
     });
     await new Promise<void>((resolve, reject) => {
@@ -209,7 +209,6 @@ test("compiled plugin handshake, authentication, report API and embedded UI", as
       Bun.sleep(2000),
     ]);
     if (child.exitCode === null) child.kill("SIGKILL");
-    lines.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30000);

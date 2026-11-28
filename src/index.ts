@@ -9,10 +9,11 @@ import { assets } from "./assets";
 import { createApp } from "./app";
 import { Store } from "./store";
 import { eventAccess } from "./host";
+import pkg from "../package.json";
 let app: ReturnType<typeof createApp> | undefined;
 await runPlugin({
   manifest: () => ({
-    ...createManifest("site-crawl", "0.1.0")
+    ...createManifest(pkg.temps.name, pkg.version)
       .displayName("Site Crawl")
       .description(
         "Find broken internal routes and technical SEO issues in deployed sites",
@@ -30,7 +31,10 @@ await runPlugin({
     return async (req, res) => {
       // Reports are instance-wide, so all data/API access is administrator-only.
       const caller = extractAuthContext(req);
-      if (!caller || (!caller.isAdmin() && caller.role !== "platform_admin")) {
+      if (
+        !caller ||
+        (caller.role !== "admin" && caller.role !== "platform_admin")
+      ) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({

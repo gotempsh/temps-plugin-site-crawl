@@ -161,10 +161,7 @@ test("settings prune queued work and crawls never overlap", async () => {
 test("host permission discovery validates grants and malformed responses", async () => {
   const client = (result: unknown) =>
     ({
-      call: async (method: string) => {
-        expect(method).toBe("get_host_capabilities");
-        return result;
-      },
+      getHostCapabilities: async () => result,
     }) as unknown as TempsClient;
   expect(
     (await eventAccess(client({ permissions: ["events_read"] }))).configured,
