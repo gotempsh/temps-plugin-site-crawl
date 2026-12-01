@@ -19,6 +19,8 @@ jobs:
       - run: bun test src
       - name: Compile committed source and embedded UI
         run: bun build src/index.ts --compile --outfile dist/site-crawl
+      - name: Build the image Temps runs
+        run: docker build --tag site-crawl:ci .
       - name: Check reproducible UI assets
         run: |
           bun run build:ui
