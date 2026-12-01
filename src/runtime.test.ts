@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { PLUGIN_HELLO_PATH, serviceAuthSecret } from "@temps-sdk/plugin";
+import { PLUGIN_HELLO_PATH } from "@temps-sdk/plugin";
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -25,18 +25,17 @@ async function freePort(): Promise<number> {
 }
 
 // The plugin is started the way its container starts it: no arguments, the
-// port and the deployment token in the environment.
+// port and the secret Temps gave its deployment in the environment.
 test("service handshake, authentication, report API and embedded UI", async () => {
   const dir = mkdtempSync(join(tmpdir(), "site-crawl-runtime-"));
   const port = await freePort();
-  const token = "dt_fixture";
-  const secret = serviceAuthSecret(token);
+  const secret = "fixture-deployment-secret";
   const child = spawn("bun", ["run", join(import.meta.dir, "index.ts")], {
     stdio: ["ignore", "ignore", "pipe"],
     env: {
       ...process.env,
       PORT: String(port),
-      TEMPS_API_TOKEN: token,
+      TEMPS_PLUGIN_SECRET: secret,
       TEMPS_PLUGIN_DATA_DIR: join(dir, "data"),
     },
   });

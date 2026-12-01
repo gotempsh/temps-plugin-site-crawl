@@ -48,7 +48,7 @@ bun test src
 bun run build
 ```
 
-`bun run start` runs the plugin as its container does; it needs `TEMPS_API_TOKEN` and answers only the Temps instance that issued that token. `bun run dev` starts a loopback-only development UI at `http://127.0.0.1:3198`; that entrypoint is not distributed as the plugin.
+`bun run start` runs the plugin as its container does; it needs `TEMPS_PLUGIN_SECRET`, which Temps sets on every deployment, and answers only requests that present that secret. `bun run dev` starts a loopback-only development UI at `http://127.0.0.1:3198`; that entrypoint is not distributed as the plugin.
 
 Crawls are limited to 500 URLs, one running job, a 20-minute job deadline, 10 seconds per HTTP request, 8 MiB per response, and at least 250 ms between requests (or a longer robots crawl delay). Only public HTTP/HTTPS origins on standard ports are supported. DNS results are validated and pinned for each connection; private, loopback, reserved addresses and off-origin redirects are not fetched. Manual crawls need no host API grants or AI provider. Automatic crawls require the `events_read` host permission. The plugin runs in its service's container, with that service's memory and CPU limits, and reaches Temps only through the platform API with the permissions it was granted.
 
