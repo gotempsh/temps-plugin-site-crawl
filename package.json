@@ -1,6 +1,6 @@
 {
   "name": "@temps-plugins/site-crawl",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Find broken internal routes and technical SEO issues in deployed sites",
@@ -55,6 +55,19 @@
         "permission": "events_read",
         "required": false,
         "reason": "Enables automatic crawls after successful deployments. Manual crawls work without this permission."
+      }
+    ],
+    "logo": "assets/logo.svg",
+    "screenshots": [
+      {
+        "path": "assets/screenshots/crawl-report.png",
+        "alt": "Crawl report for crawler-test.com: 80 URLs checked, no broken routes, 34 SEO warnings, and notices for sitemaps that could not be read",
+        "caption": "Each crawl is saved as a report you can filter and export as JSON."
+      },
+      {
+        "path": "assets/screenshots/seo-warnings.png",
+        "alt": "SEO warnings tab with one page expanded, showing a missing document language, a missing canonical URL and a duplicate title, each with a suggested fix",
+        "caption": "Every finding says what is wrong and how to fix it."
       }
     ]
   },
